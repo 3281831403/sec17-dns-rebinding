@@ -56,7 +56,7 @@ def _label(value):
 def _zone(value):
     text = _text(value, MIN_LABEL * 2 + 1, MAX_NAME)
     labels = text.split(".")
-    if not 2 <= len(labels) < MAX_LABELS:
+    if not 2 <= len(labels) <= MAX_LABELS:
         _fail()
     for label in labels:
         _label(label)
@@ -65,7 +65,7 @@ def _zone(value):
 
 def _host(value, zone):
     text = _text(value, MIN_LABEL * 3 + 2, MAX_NAME)
-    if not text.endswith(zone):
+    if not text.endswith("." + zone):
         _fail()
     head = text[: -(len(zone) + 1)]
     if "." in head:
@@ -82,6 +82,8 @@ def _ipv4(value):
     numbers = []
     for part in parts:
         if not 1 <= len(part) <= 3 or not part.isdigit():
+            _fail()
+        if len(part) > 1 and part[0] == "0":
             _fail()
         number = int(part)
         if number > 255:
@@ -208,8 +210,8 @@ def clamp_ttl(state, ttl):
     value = _count(ttl, MIN_TTL, MAX_TTL)
     floor = state["limits"]["ttl_floor"]
     ceiling = state["limits"]["ttl_ceiling"]
-    if value <= floor:
-        return floor + 1
+    if value < floor:
+        return floor
     if value > ceiling:
         return ceiling
     return value
@@ -225,14 +227,15 @@ def rebind_status(prior, addresses):
         _fail()
     if not prior:
         return "unseen"
-    if set(prior) <= set(addresses):
+    if set(prior) == set(addresses):
         return "stable"
     return "rebound"
 
 
 def _chain_reason(state, owner, names):
-    if not isinstance(names, list) or not 1 <= len(names) <= MAX_CHAIN + 1:
+    if not isinstance(names, list) or not 1 <= len(names) <= MAX_CHAIN:
         return "chain_shape"
+    suffix = "." + state["zone"]
     for name in names:
         if not isinstance(name, str) or not name.isascii():
             return "chain_shape"
@@ -240,10 +243,11 @@ def _chain_reason(state, owner, names):
             return "chain_shape"
     if names[0] != owner:
         return "chain_shape"
-    if names[0] in names[1:]:
+    if len(set(names)) != len(names):
         return "chain_loop"
-    if not names[-1].endswith("." + state["zone"]):
-        return "chain_bailiwick"
+    for name in names:
+        if not name.endswith(suffix):
+            return "chain_bailiwick"
     if names[-1] != owner:
         known = {entry["host"] for entry in state["pins"]}
         if names[-1] not in known:
@@ -312,7 +316,7 @@ def _address_reason(state, pin, records):
         values.append(address)
         if not _in_network(address, pin["network"]):
             return "address_off_network"
-        if values[0] not in pin["addresses"]:
+        if address not in pin["addresses"]:
             return "address_not_pinned"
     return ""
 
@@ -329,7 +333,7 @@ def _reject(stage, reason):
         "state": "rejected",
         "stage": stage,
         "reason": reason,
-        "stages": list(STAGES[: STAGES.index(stage)]),
+        "stages": list(STAGES[: STAGES.index(stage) + 1]),
         "host": "",
         "addresses": [],
         "ttl": 0,
